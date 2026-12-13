@@ -452,7 +452,6 @@ def cmd_install(argv):
     venv sidesteps both -- venv is in the stdlib, and \`with_pip\` bootstraps pip
     from ensurepip without touching anything outside the venv directory.
 
-    Running the venv's own interpreter here is not a sandbox escape: core has
     Running the venv's own interpreter here is not a sandbox escape: it runs
     inside the same plugin exec sandbox as this driver (same files, same
     network rules), and the grant for \`python3\` already exists to run this
