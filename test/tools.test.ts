@@ -1,41 +1,35 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { setHostFunctionsForTesting } from "peckboard-plugin-sdk";
 import { graphifyBuild, graphifyExplain, graphifyPath } from "../src/tools";
-import { APP_MANAGER_LINK, APP_MANAGER_PAGE, MANUAL_INSTALL_COMMAND } from "../src/driver";
+import {
+  APP_MANAGER_LINK,
+  APP_MANAGER_PAGE,
+  MANUAL_INSTALL_COMMAND,
+  NETWORK_DENIED_ERROR,
+} from "../src/driver";
+import { HOST_FUNCTIONS } from "./fakeHost";
 
-// tools.ts talks to core through the Extism FFI (Host.getFunctions() +
-// Memory), so the boundary is faked here rather than the modules under test:
-// what matters is what graphifyPath does with a driver payload, and that only
-// shows through a real host call.
+// tools.ts talks to core through the SDK's host functions, so the boundary is
+// faked here (`setHostFunctionsForTesting`) rather than the modules under
+// test: what matters is what graphifyPath does with a driver payload, and
+// that only shows through a real host call.
 
-const memory = new Map<bigint, string>();
-let nextOffset = 1n;
 let handlers: Record<string, (input: any) => unknown> = {};
 let hostCalls: { name: string; input: any }[] = [];
 
-function alloc(text: string): bigint {
-  const offset = nextOffset++;
-  memory.set(offset, text);
-  return offset;
-}
-
-(globalThis as any).Memory = {
-  fromString: (s: string) => ({ offset: alloc(s) }),
-  find: (offset: bigint) => ({ readString: () => memory.get(offset) ?? "" }),
-};
-
-(globalThis as any).Host = {
-  getFunctions: () =>
-    new Proxy(
-      {},
-      {
-        get: (_target, name: string) => (offset: bigint) => {
-          const input = JSON.parse(memory.get(offset) ?? "{}");
-          hostCalls.push({ name, input });
-          return alloc(JSON.stringify(handlers[name] ? handlers[name](input) : {}));
-        },
+setHostFunctionsForTesting(
+  Object.fromEntries(
+    HOST_FUNCTIONS.map((fn) => [
+      fn,
+      (raw: string) => {
+        const name = `peckboard_${fn}`;
+        const input = JSON.parse(raw || "{}");
+        hostCalls.push({ name, input });
+        return JSON.stringify(handlers[name] ? handlers[name](input) : {});
       },
-    ),
-};
+    ]),
+  ),
+);
 
 /// One `peckboard_exec` result: the driver's payload as its last stdout line.
 function driverStdout(payload: unknown) {
@@ -284,5 +278,55 @@ describe("the App Manager handoff when graphify is missing", () => {
       .filter((c) => c.name === "peckboard_exec")
       .map((c) => c.input.args[2]);
     expect(subs).toContain("install");
+  });
+
+  it("auto_install without network access degrades to the handoff, saying why", () => {
+    stubMissing({ auto_install: true }, (args) => {
+      if (args[2] === "probe") return driverStdout({ installed: false, version: null });
+      if (args[2] === "install") {
+        return driverStdout({
+          ok: true,
+          installed: false,
+          created_venv: false,
+          network_denied: true,
+          exit_code: null,
+          output: "no network access for this plugin's programs: [Errno 13] Permission denied",
+        });
+      }
+      throw new Error("no build without graphify");
+    });
+    const result = graphifyBuild({}, CTX);
+    expect(result.installed).toBe(false);
+    expect(result.network_denied).toBe(true);
+    expect(result.error).toContain("needs network access");
+    expect(result.next_step).toContain("exec-network");
+    expect(result.next_step).toContain(APP_MANAGER_LINK);
+    expect(NETWORK_DENIED_ERROR).toContain(MANUAL_INSTALL_COMMAND);
+    const subs = hostCalls
+      .filter((c) => c.name === "peckboard_exec")
+      .map((c) => c.input.args[2]);
+    expect(subs).toEqual(["probe", "install", "probe"]);
+  });
+});
+
+describe("a narrower grant", () => {
+  it("a denied exec (operator dropped the program) surfaces as the guard's error", () => {
+    stubHost(FOUND, {}, switchedOn());
+    handlers.peckboard_exec = () => {
+      throw "denied: program 'python3' is not granted to plugin 'graphify'";
+    };
+    hostCalls = [];
+    expect(() => graphifyExplain({ label: "a" }, CTX)).toThrow(/denied: program 'python3'/);
+    expect(hostCalls.map((c) => c.name)).toContain("peckboard_exec");
+  });
+
+  it("a denied store read (operator dropped store) fails the gate closed", () => {
+    stubHost(FOUND);
+    handlers.peckboard_store_get = () => {
+      throw "denied: capability 'store' is not granted";
+    };
+    hostCalls = [];
+    expect(() => graphifyPath({ source: "a", target: "b" }, CTX)).toThrow(/denied/);
+    expect(hostCalls.filter((c) => c.name === "peckboard_exec")).toEqual([]);
   });
 });

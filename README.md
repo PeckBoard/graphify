@@ -24,11 +24,11 @@ installed globally and no daemon is left running.
 
 ## MCP tools
 
-| Tool | What it does |
-| --- | --- |
-| `graphify_build` | Build or refresh the graph → `graphify-out/graph.json` + `GRAPH_REPORT.md`. Returns node/edge/community counts, the god nodes, and the confidence split. `update` (default `true`) reuses graphify's per-file SHA256 cache; `false` forces a full re-extract. |
-| `graphify_path` | Shortest path between two concepts, hop by hop, with the relation and confidence on each edge, **plus a diagram of the chain the chat renders inline**. `source`/`target` match loosely against node labels and source files, so partial names work. |
-| `graphify_explain` | One concept: where it is defined, every direct neighbour with relation + confidence, the community it belongs to with its other members, and its degree rank. |
+| Tool               | What it does                                                                                                                                                                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `graphify_build`   | Build or refresh the graph → `graphify-out/graph.json` + `GRAPH_REPORT.md`. Returns node/edge/community counts, the god nodes, and the confidence split. `update` (default `true`) reuses graphify's per-file SHA256 cache; `false` forces a full re-extract. |
+| `graphify_path`    | Shortest path between two concepts, hop by hop, with the relation and confidence on each edge, **plus a diagram of the chain the chat renders inline**. `source`/`target` match loosely against node labels and source files, so partial names work.          |
+| `graphify_explain` | One concept: where it is defined, every direct neighbour with relation + confidence, the community it belongs to with its other members, and its degree rank.                                                                                                 |
 
 Every tool takes an optional `repo` — a path **relative to the folder root**
 (`.` = the folder itself), because core pins command execution to that root.
@@ -42,10 +42,10 @@ Edges carry a confidence: **EXTRACTED** (stated in the source), **INFERRED**
 
 Nothing runs until it is switched on, at two levels:
 
-| Switch | Where | Default |
-| --- | --- | --- |
-| **Graphify in this folder** | top bar of the Graphify page, or `graphify_build` | off |
-| One repo inside that folder | the repo's card, or `graphify_build` | off |
+| Switch                      | Where                                             | Default |
+| --------------------------- | ------------------------------------------------- | ------- |
+| **Graphify in this folder** | top bar of the Graphify page, or `graphify_build` | off     |
+| One repo inside that folder | the repo's card, or `graphify_build`              | off     |
 
 Installing the plugin therefore runs nothing on its own. A session turns it on
 by calling `graphify_build`: the build flips both switches for the caller's
@@ -55,8 +55,8 @@ did), then builds. Only a call with no resolvable folder still refuses.
 While a folder or repo is off:
 
 - `graphify_path` and `graphify_explain` answer `{enabled: false, error,
-  next_step}`, and the next step is "call `graphify_build`". `mcp_tools` is
-  manifest-level, so a tool cannot be *hidden* per folder — refusing is the
+next_step}`, and the next step is "call `graphify_build`". `mcp_tools` is
+  manifest-level, so a tool cannot be _hidden_ per folder — refusing is the
   honest equivalent, and the refusal is a normal tool result the agent can act
   on;
 - the session system prompt is not written (and an existing one is taken back
@@ -70,7 +70,7 @@ Turning a folder or repo off on the page stops the query tools until the next
 
 Both live in the plugin document store, keyed by folder (`folders/<folder id>`)
 and by folder-and-repo (`repos/<folder id>|<repo path>`). The folder id is part
-of the key because core scopes that store by *plugin*, not by folder — which is
+of the key because core scopes that store by _plugin_, not by folder — which is
 also why the old build records, keyed on the bare repo path, collided between
 two folders that each had a `.` repo.
 
@@ -104,7 +104,7 @@ show graph structure it hasn't got. A render failure is swallowed, so a diagram
 bug can never cost the caller the answer, and paths longer than 14 nodes are
 drawn to that cap with the remainder stated in the footer.
 
-## What the graph does *not* contain
+## What the graph does _not_ contain
 
 `graphify_build` is graphify's **code-only** pass: source files parsed by
 tree-sitter (`.py .ts .js .go .rs .java .cpp .c .rb .swift .kt .cs .scala .php
@@ -124,14 +124,14 @@ reads back enabled on the Folders page. It reads its data from the
 authenticated `/api/plugin-ui/graphify/*` routes through the standard
 parent-proxied fetch bridge:
 
-| Route | Returns |
-| --- | --- |
-| `GET …/status` | `{graphify_installed, python_bin, version, folder_known, folder_enabled}` |
-| `GET …/repos` | Every graph target in the folder with its switch, counts, confidence split, god nodes, and build time — plus `folder_known` / `folder_enabled`. |
-| `GET …/graph?repo=` | Nodes (with degree), edges, communities, and whole-graph `stats`; a refusal when that repo is switched off. |
-| `POST …/build` | Same summary `graphify_build` returns — routed through the tool, so page and agent obey one gate. |
-| `POST …/enable` | `{scope: "folder" \| "repo", repo?, enabled}` → the flipped state plus a fresh repo list. |
-| `POST …/install` | `{installed, timed_out, output, manual_command}`. |
+| Route               | Returns                                                                                                                                         |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET …/status`      | `{graphify_installed, python_bin, version, folder_known, folder_enabled}`                                                                       |
+| `GET …/repos`       | Every graph target in the folder with its switch, counts, confidence split, god nodes, and build time — plus `folder_known` / `folder_enabled`. |
+| `GET …/graph?repo=` | Nodes (with degree), edges, communities, and whole-graph `stats`; a refusal when that repo is switched off.                                     |
+| `POST …/build`      | Same summary `graphify_build` returns — routed through the tool, so page and agent obey one gate.                                               |
+| `POST …/enable`     | `{scope: "folder" \| "repo", repo?, enabled}` → the flipped state plus a fresh repo list.                                                       |
+| `POST …/install`    | `{installed, timed_out, output, manual_command}`.                                                                                               |
 
 `/graph` returns the highest-degree slice of a large graph and flags it with
 `truncated`; `stats` always describes the **whole** graph, so a capped drawing
@@ -184,6 +184,7 @@ with a structured handoff instead of installing anything:
   `allow-same-origin`, a popup inherits that sandbox, and the opaque origin it
   lands in makes the app's own asset requests carry `Origin: null` — which
   core's CSRF origin check answers with 403, so the tab renders blank.
+
 - **Manual fallback** (no App Manager installed):
 
   ```bash
@@ -191,22 +192,29 @@ with a structured handoff instead of installing anything:
   ```
 
 - **Legacy self-install:** the `auto_install` setting (**off by default**)
-  restores the old behaviour: before the first build the plugin creates a
-  private venv `.graphify-venv/` at the folder root and pip-installs
-  `graphifyy` into it. A cold install pulls graspologic (scipy/numba) plus
-  ~14 tree-sitter wheels and can legitimately outrun core's 600-second
-  command ceiling; when it does, the result carries the manual command rather
-  than reporting a success that never happened. The Graphify page's **Install
-  graphify** button runs this same self-install on an explicit click,
-  whatever the setting says.
+  restores the old behaviour: before the first build the plugin tries to
+  create a private venv `.graphify-venv/` at the folder root and pip-install
+  `graphifyy` into it. The Graphify page's **Install graphify** button runs
+  this same self-install on an explicit click, whatever the setting says.
+  **pip needs the network, and since 1.0.0 the plugin's programs run without
+  it**: the plugin does not request `exec-network` (consent ticks every
+  requested capability by default, and graph builds should stay offline). The
+  driver checks for network access first; without it nothing is created and
+  the answer says to install through the App Manager or run the manual
+  command. Only an operator who runs the plugin unsandboxed gets a working
+  self-install; a cold install can then still outrun the 600-second command
+  ceiling, in which case the result carries the manual command.
 
-The driver probes with the configured interpreter and also looks inside the
-folder-root `.graphify-venv/`, so either install location works. The App
-Manager's pip install goes to the **user site**, not that venv — the two
-locations are independent, and the App Manager neither sees nor manages
-`.graphify-venv/`.
+The driver looks for graphify in three places: the configured interpreter's
+own site directories, the folder-root `.graphify-venv/`, and the real user's
+site (`~/.local/lib/pythonX.Y/site-packages`), which is where the App
+Manager's `pip install --user` puts it. Inside the plugin exec sandbox `HOME`
+is a private temp directory, so the driver finds the real home from the
+password database, and the manifest's path grant (`~/.local/lib`, read) is
+what lets the sandboxed interpreter read it. An operator who drops that grant
+leaves only the folder-root venv.
 
-`python_bin` must name an interpreter on core's exec allowlist — `python3` or
+`python_bin` must name a program the plugin is granted — `python3` or
 `python`.
 
 ## Security
@@ -215,24 +223,28 @@ locations are independent, and the App Manager neither sees nor manages
   TypeScript before the driver is invoked, and once in the driver against the
   real filesystem. Relative segments only; an absolute path or a `..` that
   climbs above the folder root is refused either way.
-- Commands run through `peckboard_exec`: a bare executable name from core's
-  allowlist, an **argv array** (never a shell string, so there is nothing to
+- Commands run through the `exec` host function: a bare program name the
+  grant lists, an **argv array** (never a shell string, so there is nothing to
   interpret metacharacters), cwd pinned to the folder root, output capped at
-  1 MiB per stream, and the child killed past the timeout.
-- The driver reaches the network only when installing graphify. Building and
-  querying a graph are local and offline.
+  1 MiB per stream, and the child killed past the timeout. Peckboard runs it
+  in the plugin exec profile: cleared environment, private temp `HOME`, no
+  network, reads limited to system locations, the folder and `~/.local/lib`,
+  writes limited to the folder and the temp directory.
+- Building and querying a graph are local and offline; installing graphify
+  is the only step that would need the network, and the plugin does not get
+  it (see above).
 - The plugin writes into the folder it is pointed at (`graphify-out/`) and reads
-  nothing outside it.
+  nothing outside it except the user's Python site packages.
 
 ## Settings
 
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `python_bin` | enum | `python3` | Interpreter that runs the driver. Must be on core's exec allowlist. |
-| `auto_install` | boolean | `false` | Off: a missing graphify becomes an App Manager handoff — nothing installs itself. On (legacy): self-install into `.graphify-venv/` at the folder root. |
-| `prompt_mode` | enum | `when_graph_exists` | Whether to tell the agent about the graph: only when one exists, always, or never. |
-| `path_image` | boolean | `true` | Return a found `graphify_path` as a diagram the chat renders inline. |
-| `build_timeout_secs` | integer | `600` | How long one build may run before core kills it. |
+| Key                  | Type    | Default             | Description                                                                                                                                                                                                      |
+| -------------------- | ------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `python_bin`         | select  | `python3`           | Interpreter that runs the driver. Must be a granted program.                                                                                                                                                     |
+| `auto_install`       | boolean | `false`             | Off: a missing graphify becomes an App Manager handoff — nothing installs itself. On (legacy): try to self-install into `.graphify-venv/` at the folder root (needs network the sandboxed plugin does not have). |
+| `prompt_mode`        | select  | `when_graph_exists` | Whether to tell the agent about the graph: `when_graph_exists`, `always`, or `off`.                                                                                                                              |
+| `path_image`         | boolean | `true`              | Return a found `graphify_path` as a diagram the chat renders inline.                                                                                                                                             |
+| `build_timeout_secs` | number  | `600`               | How long one build may run before it is killed (30 to 600).                                                                                                                                                      |
 
 ## How it works
 
@@ -247,38 +259,33 @@ graphify ships **no build CLI** — its `__main__` only offers install / benchma
 / hook — so the driver reimplements `graphify.watch._rebuild_code`: extract →
 build → cluster → analyze → report → export. Reimplementing rather than calling
 it buys three things: a build can target a subdirectory, a full rebuild can drop
-the extraction cache, and files are filtered on their path *relative to the repo*
+the extraction cache, and files are filtered on their path _relative to the repo_
 (graphify's own filter drops any file whose absolute path contains a dotted
 part, which silently empties a repo checked out under `.peckboard/worktrees/`).
 
 Aggregate counts are computed in Python, because a large graph does not fit
 through the 1 MiB stdout cap. `src/graph.ts` owns everything that can be done on
-the TypeScript side, and is pure so it can be unit-tested without an Extism host.
+the TypeScript side, and is pure so it can be unit-tested without a host.
 
 ## Build
 
-Targets the Extism js-pdk. Requires `extism-js` on `PATH` and Node/npm.
+A WebAssembly component for the Peckboard plugin SDK (`peckboard:plugin`
+world, QuickJS backend). The static `manifest.json` holds the capabilities,
+settings, tools, routes and UI items.
 
 ```bash
-./build.sh
-# or:
-npm install && npm run build
-# → dist/plugin.wasm
+npm ci            # also bundles the page (prepare) into src/generated/
+npm test
+npm run build     # → dist/graphify.wasm (needs PECK_PLUGIN or peck-plugin on PATH)
 ```
 
-Run the unit tests with `npm test`. They need the page bundle generated first
-(`npm run bundle`), because `src/page.ts` imports it.
+`scripts/bundle-page.mjs` bundles `page/` into one string constant the served
+HTML inlines: Peckboard's plugin-page CSP allows same-origin loads only, so the
+page carries every script and style inline.
 
 ## Install
 
-Copy the built module into Peckboard's plugins directory, named to match its
-config key (the file stem is the plugin id):
-
-```bash
-cp dist/plugin.wasm <dataDir>/plugins/graphify.wasm
-```
-
-Restart Peckboard, then approve the plugin (Settings → Plugins) — it declares
-`provide_mcp_tools`, `process_exec`, `project_files_read`, `data_store`,
-`session_read`, `session_prompt_write`, `user_authority`, and
-`contribute_sidebar`.
+Install from the registry or the Plugins screen, then accept the consent
+prompt. It requests `exec` (programs `python3`, `python`), `files-read`,
+`paths` (`~/.local/lib`, read), `sessions-read`, `sessions-write`,
+`settings`, `store` and `user-authority`; no network, no `exec-network`.

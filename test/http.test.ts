@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { docStore, driverStdout, setHandlers } from "./fakeHost";
 import { queryParam, serveAuthed } from "../src/http";
-import { manifestJson } from "../src/manifest";
+import { handle } from "../src/index";
+import manifest from "../manifest.json";
 
 const API = "/api/plugin-ui/graphify";
 const FOLDER = "folder-1";
@@ -37,31 +38,40 @@ function stub(seed: Record<string, unknown> = {}) {
 }
 
 describe("the manifest's page surfaces", () => {
-  const m = JSON.parse(manifestJson());
+  const m: any = manifest;
+  const items = (kind: string) => m.ui.items.filter((i: any) => i.kind === kind);
 
   it("offers the page from a project, a session, AND a Folders page row", () => {
-    for (const key of ["project_items", "session_items", "folder_items"]) {
-      expect(m[key], key).toHaveLength(1);
-      expect(m[key][0].id).toBe("graphify");
-      expect(m[key][0].label).toBe("Graphify");
+    for (const kind of ["project", "session", "folder"]) {
+      expect(items(kind), kind).toHaveLength(1);
+      expect(items(kind)[0].id).toBe("graphify");
+      expect(items(kind)[0].label).toBe("Graphify");
       // One page, three ways in — the switches are keyed by folder id, so all
       // three read back the same state.
-      expect(m[key][0].path).toBe("/plugin-api/v1/graphify");
-      expect(m[key][0].icon).toMatch(/^<svg /);
+      expect(items(kind)[0].path).toBe("/plugin-api/v1/graphify");
+      expect(items(kind)[0].icon).toMatch(/^<svg /);
     }
   });
 
   it("declares no global sidebar entry, which would carry no folder scope", () => {
-    expect(m.sidebar_items ?? []).toEqual([]);
+    expect(items("sidebar")).toEqual([]);
   });
 
-  it("holds contribute_sidebar, which core requires for those entries", () => {
-    expect(m.permissions).toContain("contribute_sidebar");
+  it("serves every authed route under /api/plugin-ui/graphify/ (the fetch bridge's prefix)", () => {
+    expect(m.routes.authed).toHaveLength(6);
+    for (const r of m.routes.authed) expect(r.path.startsWith(`${API}/`)).toBe(true);
   });
 
   it("ships auto_install OFF — missing graphify is a handoff, not a silent venv", () => {
-    const setting = m.settings.find((s: any) => s.key === "auto_install");
+    const setting = m.settings.find((s: any) => s.id === "auto_install");
     expect(setting.default).toBe(false);
+  });
+
+  it("does not request network for its programs", () => {
+    expect(m.capabilities).not.toContain("exec-network");
+    expect(m.capabilities).not.toContain("exec-home-read");
+    expect(m.exec.programs).toEqual(["python3", "python"]);
+    expect(m.paths).toEqual([{ prefix: "~/.local/lib", mode: "read" }]);
   });
 });
 
@@ -164,5 +174,87 @@ describe("queryParam", () => {
 
   it("takes the first occurrence when a key repeats", () => {
     expect(queryParam("repo=one&repo=two", "repo")).toBe("one");
+  });
+});
+
+// The component export end to end: `handle(hook, payload-json)` over the fake
+// host, as the runtime calls it.
+describe("handle (component entry)", () => {
+  const verdict = (hook: string, payload: unknown) =>
+    JSON.parse(handle(hook, JSON.stringify(payload)));
+
+  it("serves the page on its public route with every script inline", () => {
+    setHandlers({});
+    const v = verdict("http.request.before", { method: "GET", path: "/plugin-api/v1/graphify" });
+    expect(v.verdict).toBe("allow");
+    expect(v.payload.status).toBe(200);
+    expect(v.payload.headers["content-type"]).toContain("text/html");
+    expect(v.payload.body).toContain("<title>Graphify</title>");
+    // No external script or stylesheet: core's CSP allows same-origin only.
+    expect(v.payload.body).not.toMatch(/<script[^>]+src=/);
+    expect(v.payload.body).not.toMatch(/<link[^>]+stylesheet/);
+    expect(v.payload.body).toContain("/api/plugin-ui/graphify");
+  });
+
+  it("skips hooks it does not serve and tolerates an empty payload", () => {
+    expect(JSON.parse(handle("timer.tick", ""))).toEqual({ verdict: "skip" });
+  });
+
+  it("cancels an MCP call to a tool it does not provide", () => {
+    setHandlers({});
+    const v = verdict("mcp.tool.invoke", { tool: "nope", arguments: {}, context: {} });
+    expect(v.verdict).toBe("cancel");
+  });
+
+  it("turns a tool's error into a normal tool result the agent can read", () => {
+    stub({ [`folders/${FOLDER}`]: { enabled: true }, [`repos/${FOLDER}|.`]: { enabled: true } });
+    const v = verdict("mcp.tool.invoke", {
+      tool: "graphify_explain",
+      arguments: {},
+      context: { folderId: FOLDER },
+    });
+    expect(v.verdict).toBe("allow");
+    expect(v.payload.error).toContain("'label' is required");
+  });
+
+  it("lets a chat message through unchanged even when the prompt write is DENIED", () => {
+    const store = docStore({
+      [`folders/${FOLDER}`]: { enabled: true },
+      [`repos/${FOLDER}|.`]: { enabled: true, nodes: 3, edges: 2, communities: 1 },
+    });
+    let attempted = 0;
+    setHandlers({
+      ...store.handlers,
+      peckboard_caller_scope: () => ({ folder_id: FOLDER }),
+      peckboard_get_plugin_setting: () => ({ value: null }),
+      peckboard_read_file: () => ({ content: '{"nodes":[],"links":[]}' }),
+      peckboard_set_session_system_prompt: () => {
+        attempted++;
+        throw "denied: capability 'sessions-write' is not granted";
+      },
+    });
+    const v = verdict("session.message.before", { session_id: "s1", text: "hi" });
+    expect(v).toEqual({ verdict: "allow" });
+    expect(attempted).toBe(1);
+  });
+
+  it("the install route reports a missing network with an actionable message", () => {
+    setHandlers({
+      peckboard_caller_scope: () => ({ folder_id: FOLDER }),
+      peckboard_exec: ({ args }: any) =>
+        args[2] === "install"
+          ? driverStdout({
+              ok: true,
+              installed: false,
+              network_denied: true,
+              output: "no network access for this plugin's programs: [Errno 13] Permission denied",
+            })
+          : driverStdout({ installed: false }),
+    });
+    const body = call("POST", `${API}/install`);
+    expect(body.installed).toBe(false);
+    expect(body.network_denied).toBe(true);
+    expect(body.error).toContain("exec-network");
+    expect(body.error).toContain("App Manager");
   });
 });

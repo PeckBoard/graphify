@@ -409,6 +409,9 @@ function installBanner() {
   }
   if (inst.phase === "done" && r && !r.installed) {
     g.appendChild(el("b", "", "Install failed. "));
+    // No network for the plugin's programs (no exec-network): say why, rather
+    // than leave a bare pip traceback.
+    if (r.error) g.appendChild(el("span", "note", String(r.error) + " "));
     g.appendChild(el("span", "note",
       "Output below. Install python3, pip and 'graphifyy' from the App Manager " +
       "instead — or run it by hand:"));

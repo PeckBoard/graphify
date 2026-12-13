@@ -13,8 +13,8 @@
 import { exec, getSetting, type ExecResult } from "./host";
 import { PATH_IMAGE_PY } from "./pathimage";
 
-/// Interpreter used when the `python_bin` setting is unset. Must stay on core's
-/// EXEC_ALLOWLIST (peckboard/src/plugin/host.rs).
+/// Interpreter used when the `python_bin` setting is unset. Must stay in the
+/// manifest's `exec.programs` (and the operator's grant).
 export const DEFAULT_PYTHON = "python3";
 
 /// PyPI distribution name. The import name is `graphify`, not this.
@@ -342,17 +342,87 @@ def _venv_site_packages(venv):
 def _activate_venv():
     """Put the plugin's private venv on sys.path, when it exists.
 
-    The plugin may only ask core to run an executable from its EXEC_ALLOWLIST,
-    and a venv interpreter is an absolute path -- which core refuses outright.
-    So the venv is never *executed*: the allowlisted system python3 runs this
-    driver and imports out of the venv's site-packages. That also keeps
-    graphify's heavy dependency tree (graspologic, numba, scipy, ~14
-    tree-sitter wheels) out of the system and user site directories.
+    The plugin may only ask core to run a program its grant names (python3
+    or python), and a venv interpreter is an absolute path -- which core
+    refuses outright. So the venv is never *executed*: the granted system
+    python3 runs this driver and imports out of the venv's site-packages.
+    That also keeps graphify's heavy dependency tree (graspologic, numba,
+    scipy, ~14 tree-sitter wheels) out of the system and user site
+    directories.
     """
     site = _venv_site_packages(_venv_dir())
     if site is not None and str(site) not in sys.path:
         sys.path.insert(0, str(site))
 
+
+def _activate_user_site():
+    """Put the real user's site-packages on sys.path, when it exists.
+
+    The App Manager installs graphifyy with 'pip install --user', into
+    ~/.local/lib/pythonX.Y/site-packages. In Peckboard's plugin exec sandbox
+    HOME is a private per-call temp directory, so Python's own user-site
+    lookup looks there and misses it. The real home comes from the password
+    database instead; the plugin's path grant (~/.local/lib, read) is what
+    lets the sandboxed interpreter read it. Outside the sandbox (HOME is the
+    real home) Python has already added it and this does nothing.
+    """
+    import os
+    import site
+
+    if site.ENABLE_USER_SITE is False:
+        return
+    try:
+        import pwd
+
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except Exception:
+        return
+    if not home:
+        return
+    version = "python%d.%d" % sys.version_info[:2]
+    user_site = os.path.join(home, ".local", "lib", version, "site-packages")
+    if user_site in sys.path:
+        return
+    try:
+        if not os.path.isdir(user_site):
+            return
+    except OSError:
+        return
+    before = list(sys.path)
+    site.addsitedir(user_site)
+    added = [p for p in sys.path if p not in before]
+    # Python puts the user site ahead of the system site-packages; keep that
+    # order (the folder's private venv, inserted first, stays first).
+    folder = str(Path.cwd().resolve())
+    at = len(before)
+    for i, p in enumerate(before):
+        if p.endswith(("site-packages", "dist-packages")) and not p.startswith(folder):
+            at = i
+            break
+    sys.path[:] = before[:at] + added + before[at:]
+
+
+def _network_denied():
+    """None when this process may open a network socket, else why not.
+
+    Peckboard runs this plugin's programs without network access (the plugin
+    does not request exec-network); where seccomp is available, socket()
+    itself fails with EACCES. Checked before an install touches anything, so
+    a doomed pip run leaves no half-made venv behind.
+    """
+    import socket
+
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    except OSError as exc:
+        return str(exc)
+    sock.close()
+    return None
+
+
+def _looks_like_no_network(output):
+    markers = ("Errno 13", "NewConnectionError", "Network is unreachable", "Permission denied")
+    return any(m in output for m in markers)
 
 def cmd_probe(argv):
     try:
@@ -383,14 +453,34 @@ def cmd_install(argv):
     from ensurepip without touching anything outside the venv directory.
 
     Running the venv's own interpreter here is not a sandbox escape: core has
-    already granted this plugin \`process_exec\` for \`python3\`, whose whole job
-    is to run this arbitrary driver source. The jail that matters -- the cwd
-    pinned to the folder root -- is unchanged.
+    Running the venv's own interpreter here is not a sandbox escape: it runs
+    inside the same plugin exec sandbox as this driver (same files, same
+    network rules), and the grant for \`python3\` already exists to run this
+    arbitrary driver source. The jail that matters -- the cwd pinned to the
+    folder root -- is unchanged.
+
+    pip needs the network, which this plugin's programs do not have unless
+    the operator runs it unsandboxed: the install then stops before it
+    creates anything and says so (network_denied).
     """
     import subprocess
     import venv as venv_mod
 
     venv_dir = _venv_dir()
+    denied = _network_denied()
+    if denied is not None:
+        probe = cmd_probe([])
+        return {
+            "ok": True,
+            "created_venv": False,
+            "venv": str(venv_dir),
+            "installed": probe.get("installed", False),
+            "version": probe.get("version"),
+            "exit_code": None,
+            "network_denied": True,
+            "output": "no network access for this plugin's programs: " + denied,
+        }
+
     created = False
     if _venv_site_packages(venv_dir) is None:
         venv_mod.create(str(venv_dir), with_pip=True, clear=True)
@@ -407,6 +497,7 @@ def cmd_install(argv):
         capture_output=True,
         text=True,
     )
+    output = (proc.stdout or "") + (proc.stderr or "")
 
     _activate_venv()
     probe = cmd_probe([])
@@ -417,7 +508,8 @@ def cmd_install(argv):
         "installed": probe.get("installed", False),
         "version": probe.get("version"),
         "exit_code": proc.returncode,
-        "output": ((proc.stdout or "") + (proc.stderr or ""))[-4000:],
+        "network_denied": proc.returncode != 0 and _looks_like_no_network(output),
+        "output": output[-4000:],
     }
 
 
@@ -669,6 +761,7 @@ HANDLERS = {
 
 def main():
     _activate_venv()
+    _activate_user_site()
     argv = sys.argv[1:]
     sub = argv[0] if argv else ""
     handler = HANDLERS.get(sub)
@@ -870,20 +963,43 @@ export function probe(): ProbeResult {
 export interface InstallResult {
   installed: boolean;
   timed_out: boolean;
+  /// The install could not reach the network: this plugin's programs run
+  /// without it (no `exec-network`). Nothing was created.
+  network_denied: boolean;
+  /// Set when the install failed for a reason the operator can act on.
+  error?: string;
   output: string;
   manual_command: string;
 }
 
+/// What an install without network answers. The plugin does not request
+/// `exec-network` (consent would tick it by default, and every graph build
+/// would then run with network access), so a pip install from inside the
+/// sandbox cannot work: graphify has to be installed outside it.
+export const NETWORK_DENIED_ERROR =
+  "installing graphify needs the network for pip, and this plugin's programs run without " +
+  "network access (the plugin does not request exec-network). Install python3, pip and " +
+  `'graphifyy' from the App Manager (${APP_MANAGER_LINK}), or run by hand in the folder: ` +
+  MANUAL_INSTALL_COMMAND;
+
 /// Create the plugin's private venv at the folder root and install graphify
 /// into it. A cold install legitimately outruns core's 600s ceiling; when it
 /// does, the manual command is the result — reporting success there would
-/// leave the caller waiting on a graph that never comes.
+/// leave the caller waiting on a graph that never comes. Without network
+/// access (the default: no `exec-network`) the driver stops before it creates
+/// anything and the result says so.
 export function installGraphify(): InstallResult {
   const bin = pythonBin();
   const res = exec(bin, driverArgv({ sub: "install" }), INSTALL_TIMEOUT_SECS);
   const output = tail(`${res.stdout}${res.stderr ? `\n${res.stderr}` : ""}`, 4000);
   if (res.timed_out) {
-    return { installed: false, timed_out: true, output, manual_command: MANUAL_INSTALL_COMMAND };
+    return {
+      installed: false,
+      timed_out: true,
+      network_denied: false,
+      output,
+      manual_command: MANUAL_INSTALL_COMMAND,
+    };
   }
   let parsed: any = null;
   try {
@@ -892,9 +1008,13 @@ export function installGraphify(): InstallResult {
     // The driver failed before it could emit — fall back to a fresh probe
     // rather than reporting an install that may actually have landed.
   }
+  const installed = parsed?.installed === true || probe().installed;
+  const networkDenied = !installed && parsed?.network_denied === true;
   return {
-    installed: parsed?.installed === true || probe().installed,
+    installed,
     timed_out: false,
+    network_denied: networkDenied,
+    ...(networkDenied ? { error: NETWORK_DENIED_ERROR } : {}),
     output: parsed?.output ? tail(String(parsed.output), 4000) : output,
     manual_command: MANUAL_INSTALL_COMMAND,
   };
@@ -909,6 +1029,7 @@ export interface InstallHandoff {
   installed: false;
   error: string;
   next_step: string;
+  network_denied?: true;
   app_manager: {
     page: string;
     install: string[];
@@ -918,19 +1039,29 @@ export interface InstallHandoff {
   manual_command: string;
 }
 
-export function installHandoff(first: ProbeResult): InstallHandoff {
+/// `networkDenied`: `auto_install` is on but the attempt found no network —
+/// the handoff then says why the self-install cannot work instead of
+/// suggesting it.
+export function installHandoff(first: ProbeResult, networkDenied = false): InstallHandoff {
   const apps = APP_MANAGER_INSTALL.map((n) => `'${n}'`).join(", ");
+  const fallback = networkDenied
+    ? `The 'auto_install' setting cannot help here: ${NETWORK_DENIED_ERROR}.`
+    : `Or enable this plugin's 'auto_install' setting (off by default) to let graphify try to ` +
+      `install into a private venv at the folder root (needs network access, which this ` +
+      `plugin's programs do not have when sandboxed).`;
   return {
     installed: false,
-    error: `graphify is not installed for ${first.python_bin}`,
+    error: networkDenied
+      ? `graphify is not installed for ${first.python_bin}, and installing it needs network access this plugin does not have`
+      : `graphify is not installed for ${first.python_bin}`,
     next_step:
       `ask the user (ask_user) to approve installing graphify through the Peckboard App ` +
       `Manager. On approval, call app_install for ${apps}, in that order, with target='local' ` +
       `(pass your own thinking-capable model id as 'model'), poll app_status until each one ` +
       `finishes, then retry this call. A person can do the same on the App Manager page ` +
       `(${APP_MANAGER_LINK}). Without the App Manager plugin, run by hand: ` +
-      `${MANUAL_INSTALL_COMMAND}. Or enable this plugin's 'auto_install' setting (off by ` +
-      `default) to let graphify install into a private venv at the folder root.`,
+      `${MANUAL_INSTALL_COMMAND}. ${fallback}`,
+    ...(networkDenied ? { network_denied: true as const } : {}),
     app_manager: {
       page: APP_MANAGER_LINK,
       install: [...APP_MANAGER_INSTALL],
@@ -950,7 +1081,8 @@ export type EnsureResult =
 /// the default answer is the HANDOFF above — silently creating a venv at the
 /// folder root behind the user's back is how `.graphify-venv/` litter
 /// happens. Only the explicit `auto_install` setting (default OFF) restores
-/// the legacy self-install; its failure modes still throw, exactly as before.
+/// the legacy self-install; without network access it degrades to the
+/// handoff (saying why), and its other failure modes still throw.
 export function ensureGraphifyReady(): EnsureResult {
   const first = probe();
   if (first.installed) return { ready: true, probe: first };
@@ -958,6 +1090,9 @@ export function ensureGraphifyReady(): EnsureResult {
     return { ready: false, handoff: installHandoff(first) };
   }
   const install = installGraphify();
+  if (install.network_denied) {
+    return { ready: false, handoff: installHandoff(first, true) };
+  }
   if (install.timed_out) {
     throw new Error(
       `installing graphify exceeded the ${INSTALL_TIMEOUT_SECS}s command ceiling — run it by hand: ${MANUAL_INSTALL_COMMAND}`,

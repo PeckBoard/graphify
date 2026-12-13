@@ -1,45 +1,52 @@
-// A stand-in for the Extism host boundary, shared by the tests that need to
-// drive real plugin code paths (`Host.getFunctions()` + `Memory`). Importing
-// this module installs the fake; each test then declares only the host
-// functions it cares about.
+// A stand-in for the Peckboard host, shared by the tests that drive real
+// plugin code paths. It installs fake host functions through the SDK's
+// `setHostFunctionsForTesting`; each test then declares only the host
+// functions it cares about (`peckboard_<name>`), and every other function the
+// plugin imports answers `{}`.
+//
+// A handler may throw a string to simulate a failed call — `denied: …` is
+// what the capability guard says when the operator's grant is narrower than
+// the manifest.
 
-const memory = new Map<bigint, string>();
-let nextOffset = 1n;
+import { setHostFunctionsForTesting } from "peckboard-plugin-sdk";
 
-/// Every host call the code under test made, in order.
+/// Every host function this plugin's capabilities import and the code calls.
+export const HOST_FUNCTIONS = [
+  "get_plugin_setting",
+  "store_put",
+  "store_get",
+  "exec",
+  "read_file",
+  "caller_scope",
+  "set_session_system_prompt",
+] as const;
+
+/// Every host call the code under test made, in order (`peckboard_<name>`).
 export const hostCalls: { name: string; input: any }[] = [];
 
 let handlers: Record<string, (input: any) => unknown> = {};
 
-function alloc(text: string): bigint {
-  const offset = nextOffset++;
-  memory.set(offset, text);
-  return offset;
+function install(): void {
+  const table: Record<string, (input: string) => string> = {};
+  for (const fn of HOST_FUNCTIONS) {
+    const name = `peckboard_${fn}`;
+    table[fn] = (raw: string) => {
+      const input = JSON.parse(raw || "{}");
+      hostCalls.push({ name, input });
+      const h = handlers[name];
+      return JSON.stringify(h ? h(input) : {});
+    };
+  }
+  setHostFunctionsForTesting(table);
 }
 
-(globalThis as any).Memory = {
-  fromString: (s: string) => ({ offset: alloc(s) }),
-  find: (offset: bigint) => ({ readString: () => memory.get(offset) ?? "" }),
-};
-
-(globalThis as any).Host = {
-  getFunctions: () =>
-    new Proxy(
-      {},
-      {
-        get: (_target, name: string) => (offset: bigint) => {
-          const input = JSON.parse(memory.get(offset) ?? "{}");
-          hostCalls.push({ name, input });
-          return alloc(JSON.stringify(handlers[name] ? handlers[name](input) : {}));
-        },
-      },
-    ),
-};
-
 /// Replace the declared host functions and clear the call log.
-export function setHandlers(next: Record<string, (input: any) => unknown>): void {
+export function setHandlers(
+  next: Record<string, (input: any) => unknown>,
+): void {
   handlers = next;
   hostCalls.length = 0;
+  install();
 }
 
 /// Host functions for the plugin document store, backed by a plain object.
